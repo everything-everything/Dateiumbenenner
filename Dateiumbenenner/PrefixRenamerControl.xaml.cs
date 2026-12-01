@@ -174,7 +174,7 @@ namespace Dateiumbenenner
                 SplitFileNameBySegment(item, delimiter, _segmentIndexToSplit);
                 
                 // VERBESSERT: Alle Firmennamen-Kandidaten extrahieren
-                item.CompanyNameCandidates = ExtractAllCompanyNames(meta.FullText);
+                item.CompanyNameCandidates = Engine.CompanyIdentityEvidence.CompanyChoices(meta.CompanyCandidates).ToList();
 
                 // Firma des Belegs (gespeichert/bestätigt) hat Vorrang vor dem ersten Textkandidaten
                 var company = meta.CompanyName?.Trim();
@@ -185,7 +185,7 @@ namespace Dateiumbenenner
                 }
 
                 // Ersten Kandidaten als Standard setzen
-                if (item.CompanyNameCandidates.Any())
+                if (!string.IsNullOrWhiteSpace(company))
                 {
                     item.ExtractedCompanyName = item.CompanyNameCandidates.First();
                     item.SelectedCompanyName = item.CompanyNameCandidates.First();

@@ -51,7 +51,7 @@ namespace Dateiumbenenner
             public string? Number => Item.SelectedNumber;
             public string? DocumentType => Item.DocumentType;
             /// <summary>Von der Erkennung vorgeschlagener Name.</summary>
-            public string? Detected => Item.DetectedCompany ?? Item.CompanyCandidates.FirstOrDefault();
+            public string? Detected => Item.DetectedCompany;
             /// <summary>Früher zugewiesene Namen (z. B. vor einer Korrektur).</summary>
             public string Previous => string.Join(" | ", Item.PreviousCompanies);
             public string Company { get; set; } = "";
@@ -77,7 +77,8 @@ namespace Dateiumbenenner
         public IEnumerable<(DocumentMetadata Item, string Name)> EditedNames => _groups.SelectMany(g => g.Rows)
             .Where(r => !r.Selected && r.Changed && !string.IsNullOrWhiteSpace(r.Company)).Select(r => (r.Item, r.Company.Trim()));
 
-        public CompanyTransferDialog(IEnumerable<DocumentMetadata> items, string target, Func<string, bool> isSimilar)
+        public CompanyTransferDialog(IEnumerable<DocumentMetadata> items, string target, Func<string, bool> isSimilar,
+            IReadOnlySet<DocumentMetadata>? marked = null, IReadOnlySet<DocumentMetadata>? confirmed = null)
         {
             Title = "Firmennamen übertragen";
             Width = 1200; Height = 800;
@@ -90,9 +91,13 @@ namespace Dateiumbenenner
                 // und nicht nur eine ähnlich heißende andere Firma
                 foreach (var k in i.CompanyCandidates.Where(k => !string.IsNullOrWhiteSpace(k) && isSimilar(k) && CompanyMatcher.AppearsInTextExclusive(k, i.FullText)))
                     matches.Add("Liste: " + k.Trim());
-                bool inText = CompanyMatcher.AppearsInTextExclusive(target, i.FullText);
-                if (inText) matches.Add("Text: " + target);
-                return new Row { Item = i, Company = i.CompanyName ?? "", Match = string.Join(" | ", matches.Distinct(StringComparer.OrdinalIgnoreCase)), Selected = inText };
+                var decision = MainWindow.TransferDecision(i, target);
+                bool manual = marked?.Contains(i) == true;
+                bool protect = confirmed?.Contains(i) == true;
+                if (manual) matches.Add("In Dateiliste markiert");
+                if (protect) matches.Add("Manuell zugewiesen: " + i.CompanyName);
+                matches.Add(decision.Selected == null ? decision.Reason : "Absender: " + decision.Selected);
+                return new Row { Item = i, Company = i.CompanyName ?? "", Match = string.Join(" | ", matches.Distinct(StringComparer.OrdinalIgnoreCase)), Selected = marked?.Count > 0 ? manual : !protect && decision.Selects(target) };
             }
 
             // Reihenfolge wie übergeben (= Sortierung der Dateiliste) – bleibt in den Gruppen und beim Umgruppieren erhalten
@@ -123,7 +128,7 @@ namespace Dateiumbenenner
             DockPanel.SetDock(head, Dock.Top);
             head.Children.Add(new TextBlock
             {
-                Text = $"Übertragen: '{target}'\nDateien, in deren Text die Firma steht, sind vorausgewählt. Der Firmenname wird auf die angehakten Dateien übernommen."
+                Text = $"Übertragen: '{target}'\nWeitere markierte Dateien haben Vorrang. Sonst werden nur eindeutige Absendertreffer ohne manuelle Zuordnung angehakt."
                     + "\nEinzelne Dateien unten abhaken, mit „Aus Gruppe lösen“ herausziehen oder die Gruppe auflösen, wenn sie so nicht passt."
                     + "\n„Gruppieren nach“: „Erkannter Name“ zeigt, was die Erkennung vorschlägt, „Früher erkannter Name“ findet Dateien wieder, deren Name inzwischen korrigiert wurde.",
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4)

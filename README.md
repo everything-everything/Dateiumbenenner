@@ -1,6 +1,6 @@
 # Dateiumbenenner
 
-Version 5.1.2661 – WPF-Tool (.NET 8) zum automatischen Umbenennen, Zusammenführen und Komprimieren von PDF-Dokumenten (Rechnungen, Belege).
+Version 5.1.2662 – WPF-Tool (.NET 8) zum automatischen Umbenennen, Zusammenführen und Komprimieren von PDF-Dokumenten (Rechnungen, Belege).
 
 ## Funktionen
 - Erkennung von Dokumenttyp, Rechnungs-/Belegnummer und Datum
@@ -77,6 +77,7 @@ die PHP-Dateien gehören auf den Webserver, nicht in das Hauptprogramm-Verzeichn
   Nummernvorschlag, mit Bezeichnung `Fahrgestell-Nr.`/`FIN`/`VIN` vorrangig. Sie
   stehen hinter Rechnungs- und Belegnummern, außer Regeln oder eine gelernte
   Fundstelle bevorzugen sie.
+- **Firmenauswahl und Übertragung:** Hauptprogramm und INI-Generator bewerten den Absender anhand von Textfundstellen, Rolle, Seitenposition, Eigenname, Kontakt-Domain und Rechtsform. Im einzelnen Beleg steht der wahrscheinlichste Name; das ist keine manuelle Prüfung. Beim Übertragen werden nur eindeutige Zielbelege vorausgewählt. Manuelle Zuordnungen bleiben geschützt; ausdrücklich markierte weitere Dateien haben Vorrang.
 - **Firmennamen:** Gruß- und Dankesformeln (`Mit freundlichen Grüßen`,
   `Vielen Dank`, `Sehr geehrte …`, `MfG` usw.) werden nie als Firma vorgeschlagen,
   gelernt oder als Absender übernommen – unabhängig von der Ausschlussliste.

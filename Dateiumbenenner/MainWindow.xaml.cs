@@ -700,6 +700,7 @@ namespace Dateiumbenenner
             var options=new ParallelOptions{ MaxDegreeOfParallelism=Math.Max(2,Environment.ProcessorCount-1) };
             var companiesByMeta=new List<string>?[metas.Count];
             var storedCompany=new string?[metas.Count];
+            var detectedCompanies=new string?[metas.Count];
             var toSave=new bool[metas.Count];
             var confirmedArr=new bool[metas.Count];
             int fromDb=0;
@@ -725,7 +726,7 @@ namespace Dateiumbenenner
                     }
                     // Neue Regeln (z. B. Firmenname aus Webadresse) auch für bereits gespeicherte Belege ergänzen
                     try{ var dn=new List<string>(); AddDomainNames(dn, rec.FullText); foreach(var c in dn) if(!companiesByMeta[x.i]!.Contains(c, StringComparer.OrdinalIgnoreCase)) companiesByMeta[x.i]!.Add(c); } catch{ }
-                    storedCompany[x.i]=rec.CompanyName;
+                    if (rec.CompanyConfirmed) storedCompany[x.i]=rec.CompanyName;
                     Interlocked.Increment(ref fromDb); Interlocked.Increment(ref fromDbLive);
                 }
                 else
@@ -739,6 +740,12 @@ namespace Dateiumbenenner
                     if(confirmedArr[x.i]) storedCompany[x.i]=rec!.CompanyName;
                     toSave[x.i]=true;
                 }
+                detectedCompanies[x.i]=PickDocumentCompany(companiesByMeta[x.i] ??= new List<string>(), x.m.FullText);
+                if(rec!=null && !confirmedArr[x.i] && rec.CompanyName!=detectedCompanies[x.i])
+                {
+                    toSave[x.i]=true;
+                    if(!x.m.AddressManuallySet) ResetAddress(x.m);
+                }
                 int done=Interlocked.Increment(ref processed); if((done&15)==0 || done==total) ((IProgress<int>)progress).Report(done); });
             // Auflistung nur für das Einlesen: danach wieder die echten Dateiangaben verwenden
             listingLease?.Dispose();
@@ -746,7 +753,15 @@ namespace Dateiumbenenner
             if(loadVersion!=_loadVersion) return;
             // UI-Thread: Nummern zuordnen und Liste in Originalreihenfolge in einem Durchgang füllen
             var boundSource=LvFiles.ItemsSource; LvFiles.ItemsSource=null;
-            for(int mi=0; mi<metas.Count; mi++){ var meta=metas[mi]; AutoAssignNumbers(meta); try{ meta.CompanyCandidates.Clear(); foreach(var c in companiesByMeta[mi] ?? new List<string>()) meta.CompanyCandidates.Add(c); meta.DetectedCompany=companiesByMeta[mi]?.FirstOrDefault(); if(!string.IsNullOrWhiteSpace(storedCompany[mi]) && !meta.CompanyCandidates.Contains(storedCompany[mi]!)) meta.CompanyCandidates.Insert(0, storedCompany[mi]!); meta.CompanyName=string.IsNullOrWhiteSpace(storedCompany[mi]) ? meta.CompanyCandidates.FirstOrDefault() : storedCompany[mi]; } catch{ } meta.PropertyChanged-=Meta_CompanyChanged; meta.PropertyChanged+=Meta_CompanyChanged; _lastCompany[meta]=meta.CompanyName; _items.Add(meta); }
+            for(int mi=0; mi<metas.Count; mi++)
+            {
+                var meta=metas[mi]; AutoAssignNumbers(meta);
+                foreach(var c in companiesByMeta[mi]!) meta.CompanyCandidates.Add(c);
+                meta.DetectedCompany=detectedCompanies[mi];
+                if(!string.IsNullOrWhiteSpace(storedCompany[mi]) && !meta.CompanyCandidates.Contains(storedCompany[mi]!)) meta.CompanyCandidates.Insert(0, storedCompany[mi]!);
+                meta.CompanyName=storedCompany[mi] ?? meta.DetectedCompany;
+                meta.PropertyChanged+=Meta_CompanyChanged; _lastCompany[meta]=meta.CompanyName; _items.Add(meta);
+            }
             LvFiles.ItemsSource=boundSource??_items;
             var newMetas=metas.Select((m,i)=>(m,i)).Where(x=>toSave[x.i]).Select(x=>(x.m, key:StoreSettingsKey(x.m.FilePath), confirmed:confirmedArr[x.i])).ToList();
             foreach(var x in metas.Select((m,i)=>(m,i)).Where(x=>confirmedArr[x.i])) _confirmedCompany.Add(x.m);
@@ -994,15 +1009,21 @@ namespace Dateiumbenenner
             if (rec != null && upToDate)
             {
                 ApplyStoreRecord(meta, rec);
-                foreach (var c in TextCandidates(rec.CompanyCandidates, rec.FullText)) meta.CompanyCandidates.Add(c);
-                meta.DetectedCompany = meta.CompanyCandidates.FirstOrDefault();
-                meta.CompanyName = rec.CompanyName;
+                var names = TextCandidates(rec.CompanyCandidates, rec.FullText);
+                meta.DetectedCompany = PickDocumentCompany(names, meta.FullText);
+                foreach (var c in names) meta.CompanyCandidates.Add(c);
+                meta.CompanyName = rec.CompanyConfirmed ? rec.CompanyName : meta.DetectedCompany;
+                if (meta.CompanyName != rec.CompanyName && !meta.AddressManuallySet) ResetAddress(meta);
                 AutoAssignNumbers(meta);
                 return meta;
             }
             if (rec != null) ApplyManualValues(meta, rec);
             await LoadMetadataAsync(meta);
             bool confirmed = rec != null && KeepFittingManualValues(meta, rec);
+            var freshNames = ExtractCompanyNames(meta.FullText, filePath);
+            meta.DetectedCompany = PickDocumentCompany(freshNames, meta.FullText);
+            foreach (var c in freshNames) meta.CompanyCandidates.Add(c);
+            meta.CompanyName = confirmed ? rec!.CompanyName : meta.DetectedCompany;
             AutoAssignNumbers(meta);
             meta.Loaded = true;
             var key = StoreSettingsKey(filePath);
@@ -2195,12 +2216,13 @@ namespace Dateiumbenenner
                                              true && m.CompanyCandidates.Any(c => SameCompany(c, name))
                                              && (string.IsNullOrWhiteSpace(m.CompanyName) || src.CompanyCandidates.Any(c => SameCompany(c, m.CompanyName!)))
                                              && CompanyMatcher.ListOverlap(src.CompanyCandidates, m.CompanyCandidates) >= CompanyMatcher.ListThreshold))).ToList();
+            sameCompany.RemoveAll(m => _confirmedCompany.Contains(m) || !TransferDecision(m, name).Selects(name));
             if (selected.Count == 0 && sameCompany.Count == 0) return;
 
             var targets = new List<DocumentMetadata>();
             if (selected.Count > 0 && src.FilePath != null && LvFiles.SelectedItems.Contains(src))
                 targets.AddRange(selected); // Mehrfachauswahl: ohne Rückfrage übernehmen
-            if (sameCompany.Count > 0 &&
+            if (selected.Count == 0 && sameCompany.Count > 0 &&
                 MessageBoxWpf.Show($"„{name}“ wurde auch in {sameCompany.Count} weiteren Datei(en) erkannt.\n\nFirmenname für ALLE diese Einträge übernehmen?",
                     "Firmenname übernehmen", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                 targets.AddRange(sameCompany);
@@ -2217,7 +2239,7 @@ namespace Dateiumbenenner
                     m.CompanyName = name;
                     TransferAddress(src, m);
                     // Nur lernen, wenn die Firma im Dokument tatsächlich vorkommt
-                    if (m.FullText?.Contains(name, StringComparison.OrdinalIgnoreCase) == true) Engine.ConfirmSender(m.FullText, name);
+                    if (TransferDecision(m, name).Selects(name)) Engine.ConfirmSender(m.FullText, name);
                 }
             }
             finally { _propagatingCompany = false; }
@@ -2249,7 +2271,8 @@ namespace Dateiumbenenner
             }
             var others = InListOrder(_items.Where(m => m != src));
             if (others.Count == 0) return;
-            var dlg = new CompanyTransferDialog(others, name, n => !string.IsNullOrWhiteSpace(n) && SameCompany(n, name)) { Owner = this };
+            var dlg = new CompanyTransferDialog(others, name, n => !string.IsNullOrWhiteSpace(n) && SameCompany(n, name),
+                LvFiles.SelectedItems.OfType<DocumentMetadata>().Where(m => m != src).ToHashSet(), _confirmedCompany) { Owner = this };
             if (dlg.ShowDialog() != true) return;
             var targets = dlg.SelectedItems.ToList();
             var edited = dlg.EditedNames.ToList();
@@ -2285,7 +2308,9 @@ namespace Dateiumbenenner
                     if (!m.CompanyCandidates.Contains(name)) m.CompanyCandidates.Add(name);
                     m.CompanyName = name;
                     TransferAddress(src, m);
-                    if (m.FullText?.Contains(name, StringComparison.OrdinalIgnoreCase) == true) Engine.ConfirmSender(m.FullText, name);
+                    _confirmedCompany.Add(m);
+                    ScheduleStoreSave(m);
+                    if (TransferDecision(m, name).Selects(name)) Engine.ConfirmSender(m.FullText, name);
                 }
             }
             finally { _propagatingCompany = false; }
@@ -2592,20 +2617,26 @@ namespace Dateiumbenenner
             if (MessageBoxWpf.Show("Einstellungen gespeichert.\n\nFirmenerkennung für alle geladenen Dateien mit den neuen Ausschlüssen neu ausführen?",
                     "Einstellungen", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             _propagatingCompany = true;
+            bool wasLoading = _isBulkLoading;
+            _isBulkLoading = true;
             try
             {
                 foreach (var m in _items)
                 {
                     var current = m.CompanyName;
                     m.CompanyCandidates.Clear();
-                    foreach (var c in ExtractCompanyNames(m.FullText, m.FilePath)) m.CompanyCandidates.Add(c);
-                    m.DetectedCompany = m.CompanyCandidates.FirstOrDefault();
-                    if (string.IsNullOrWhiteSpace(current) || Dateiumbenenner.Engine.CompanyExclusions.IsExcluded(current))
-                        m.CompanyName = m.CompanyCandidates.FirstOrDefault();
+                    var names = ExtractCompanyNames(m.FullText, m.FilePath);
+                    m.DetectedCompany = PickDocumentCompany(names, m.FullText);
+                    foreach (var c in names) m.CompanyCandidates.Add(c);
+                    if (!_confirmedCompany.Contains(m) || string.IsNullOrWhiteSpace(current))
+                        m.CompanyName = m.DetectedCompany;
                     else if (!m.CompanyCandidates.Contains(current)) m.CompanyCandidates.Insert(0, current);
+                    if (current != m.CompanyName && !m.AddressManuallySet) ResetAddress(m);
                 }
             }
-            finally { _propagatingCompany = false; }
+            finally { _propagatingCompany = false; _isBulkLoading = wasLoading; }
+            foreach (var m in _items) ScheduleStoreSave(m);
+            PrefixRenamerTab?.LoadFilesFromMain(_items);
             TxtStatus.Text = "Firmenerkennung mit neuen Ausschlüssen aktualisiert.";
         }
 
