@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <Version>5.1.2664</Version>
+    <Version>5.1.2665</Version>
     <Authors>everything-everything</Authors>
     <Product>Dateiumbenenner</Product>
     <Copyright>Copyright (c) 2026 everything-everything</Copyright>
