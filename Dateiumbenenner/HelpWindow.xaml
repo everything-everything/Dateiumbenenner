@@ -71,10 +71,10 @@
             </Border.Background>
             <Border Padding="3,4,3,4">
                 <StackPanel Orientation="Horizontal">
-                    <Button Style="{StaticResource Win95Button}" Content="_Inhalt" Click="BtnContents_Click"/>
-                    <Button Style="{StaticResource Win95Button}" Content="I_ndex" Click="BtnIndex_Click"/>
-                    <Button Style="{StaticResource Win95Button}" x:Name="BtnBack" Content="_Zurück" Click="BtnBack_Click"/>
-                    <Button Style="{StaticResource Win95Button}" Content="_Drucken" Click="BtnPrint_Click"/>
+                    <Button Style="{StaticResource Win95Button}" Content="Inhalt" Click="BtnContents_Click"/>
+                    <Button Style="{StaticResource Win95Button}" Content="Index" Click="BtnIndex_Click"/>
+                    <Button Style="{StaticResource Win95Button}" x:Name="BtnBack" Content="Zurück" Click="BtnBack_Click"/>
+                    <Button Style="{StaticResource Win95Button}" Content="Drucken" Click="BtnPrint_Click"/>
                     <Button Style="{StaticResource Win95Button}" x:Name="BtnPrev" Content="&lt;&lt;" MinWidth="30" Click="BtnPrev_Click"/>
                     <Button Style="{StaticResource Win95Button}" x:Name="BtnNext" Content="&gt;&gt;" MinWidth="30" Click="BtnNext_Click"/>
                 </StackPanel>
