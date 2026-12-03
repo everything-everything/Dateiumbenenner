@@ -65,7 +65,15 @@ namespace Dateiumbenenner.Engine
         }
 
         public static CompanyRoleDecision ForTarget(string text, IEnumerable<string?> names, string target, ICompanyEvidence review)
-            => Evaluate(text, names.Append(target), review, forDocument: true, transfer: true);
+        {
+            var decision = Evaluate(text, names.Append(target), review, forDocument: true, transfer: true);
+            return decision.Selected is string winner && SameSpelling(winner, target) ? decision with { Selected = target.Trim() } : decision;
+        }
+
+        // Nur typografische Varianten, keine Teilnamen, Übersetzungen oder abweichenden Rechtsformen.
+        private static string SpellingKey(string name) => Regex.Replace(Regex.Replace(name.Trim(), @"\.\s*", "."), @"[\s\p{Pd}]+", " ");
+        private static bool SameSpelling(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(SpellingKey(a), SpellingKey(b), StringComparison.OrdinalIgnoreCase);
 
         public bool Selects(string? name) => Selected != null && string.Equals(Selected, name?.Trim(), StringComparison.OrdinalIgnoreCase);
 
@@ -77,8 +85,7 @@ namespace Dateiumbenenner.Engine
             var identity = forDocument ? new CompanyIdentityEvidence(text) : null;
             string? best = null;
             int bestScore = int.MinValue;
-            int runnerUp = int.MinValue;
-            bool bestSupported = false;
+            var supported = transfer ? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) : null;
             foreach (var name in names.OfType<string>().Select(n => n.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 bool civic = identity?.CivicIdentity(name, review) == true;
@@ -87,7 +94,7 @@ namespace Dateiumbenenner.Engine
                 bool isolated = false, excluded = false, sender = false, header = false, literal = false, independentHead = false;
                 int positionWeight = int.MinValue;
                 bool inFooter = false;
-                bool unlabelledHeader = false;
+                bool transferHit = false;
                 foreach (var hit in review.Hits(name))
                 {
                     int start = hit.Index == 0 ? 0 : text.LastIndexOfAny(Breaks, hit.Index - 1) + 1;
@@ -129,17 +136,26 @@ namespace Dateiumbenenner.Engine
                     if ((headerHit || identityWeight > 0 || introducedCompany) && role?.Groups["other"].Success != true)
                     {
                         header = true;
-                        unlabelledHeader |= headerHit || introducedCompany;
                         if (introducedCompany) identityWeight = Math.Max(identityWeight, 36);
                         if ((inHead || hit.Index < 100) && review.HasCompleteCompanyName(name)) independentHead = true;
                         inFooter |= zone == Zone.Footer;
                         positionWeight = Math.Max(positionWeight, zone switch { Zone.Logo => 28, Zone.SenderLine => 22,
                             Zone.Recipient => -16, Zone.Footer => -6, _ => 0 });
                     }
-                    if (role?.Groups["other"].Success == true) excluded = true;
-                    else if (role?.Groups["sender"].Success == true && (headingRole || OnlyDecoration.IsMatch(prefix[..role.Index]) && OnlyDecoration.IsMatch(prefix[(role.Index + role.Length)..]))
-                        && (OnlyDecoration.IsMatch(suffix) || AddressTail.IsMatch(suffix))) sender = true;
-                    else if (OnlyDecoration.IsMatch(prefix) && (OnlyDecoration.IsMatch(suffix) || AddressTail.IsMatch(suffix))) isolated = true;
+                    bool other = role?.Groups["other"].Success == true;
+                    bool lineEnd = OnlyDecoration.IsMatch(suffix) || AddressTail.IsMatch(suffix);
+                    bool labelledSender = role?.Groups["sender"].Success == true && (headingRole || OnlyDecoration.IsMatch(prefix[..role.Index]) && OnlyDecoration.IsMatch(prefix[(role.Index + role.Length)..])) && lineEnd;
+                    bool standalone = OnlyDecoration.IsMatch(prefix) && lineEnd;
+                    if (other) excluded = true;
+                    else if (labelledSender) sender = true;
+                    else if (standalone) isolated = true;
+                    if (transfer && !other && SameSpelling(text.Substring(hit.Index, hit.Length), name))
+                    {
+                        // OCR kann zwei Spalten als eine Zeile lesen: „Firma GmbH Firma GmbH“.
+                        bool repeatedLine = review.HasCompleteCompanyName(name) && OnlyDecoration.IsMatch(prefix) && SameSpelling(suffix.Trim(), name);
+                        transferHit |= labelledSender || standalone || repeatedLine || inHead && headerHit
+                            && OnlyDecoration.IsMatch(prefix) && Regex.IsMatch(suffix, @"^\s*[|·•–]");
+                    }
                 }
                 if (sender) explicitSenders.Add(name);
                 else if (isolated && !excluded) possible.Add(name);
@@ -151,18 +167,20 @@ namespace Dateiumbenenner.Engine
                         + (positionWeight == int.MinValue ? 0 : positionWeight) + (positionWeight > 0 && inFooter ? 8 : 0)
                         + (literal ? 8 : 0) + Math.Min(8, review.Hits(name).Count)
                         - (NoisyName.IsMatch(name) || Regex.IsMatch(name, @"\p{Lu}{3,}\.\s+\p{Lu}") ? 90 : 0);
-                    if (score > bestScore)
+                    if (score > bestScore) { best = name; bestScore = score; }
+                    if (supported != null && transferHit && (!excluded || sender) && identityWeight >= 0
+                        && !Regex.IsMatch(name, @"@|://|\bwww\.|\.(?:de|com|net|org|eu|at|ch)$", Options))
                     {
-                        runnerUp = bestScore; best = name; bestScore = score;
-                        bestSupported = !excluded && identityWeight >= 0 && literal && !Regex.IsMatch(name, @"@|://|\bwww\.|\.(?:de|com|net|org|eu|at|ch)$", Options)
-                            && review.HasCompanyEvidence(name) && (sender || isolated || unlabelledHeader && identityWeight >= 36 && independentHead);
+                        var key = SpellingKey(name);
+                        if (!supported.TryGetValue(key, out int previous) || score > previous) supported[key] = score;
                     }
-                    else runnerUp = Math.Max(runnerUp, score);
                 }
             }
             if (transfer)
             {
-                if (bestSupported && (explicitSenders.Count == 1 || explicitSenders.Count == 0 && possible.Count <= 1) && (runnerUp == int.MinValue || bestScore - runnerUp >= 32)) return new(best, "");
+                if (best != null && supported!.TryGetValue(SpellingKey(best), out int winnerScore)
+                    && explicitSenders.Select(SpellingKey).Distinct(StringComparer.OrdinalIgnoreCase).Count() <= 1
+                    && supported.All(kv => SameSpelling(kv.Key, best) || winnerScore - kv.Value >= 32)) return new(best, "");
                 return new(null, best == null ? "Kein belegter Absender" : "Nur Vorschlag, kein eindeutiger Absendertreffer: " + best);
             }
             if (forDocument) return new(best, "");

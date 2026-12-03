@@ -18,6 +18,7 @@ namespace Dateiumbenenner.Engine
             var err = new List<string>();
             var moved = new List<(string, string)>();
             int i = 0;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             foreach (var src in paths)
             {
                 try
@@ -39,7 +40,7 @@ namespace Dateiumbenenner.Engine
                 {
                     err.Add($"{Path.GetFileName(src)}: {ex.Message}");
                 }
-                if (++i % 50 == 0 || i == paths.Count) progress?.Report(i);
+                if (++i == paths.Count || i == 1 || timer.ElapsedMilliseconds >= 80) { progress?.Report(i); timer.Restart(); }
             }
             if (moved.Count > 0) DocumentStore.MoveMany(moved);
             return (ok, err);
