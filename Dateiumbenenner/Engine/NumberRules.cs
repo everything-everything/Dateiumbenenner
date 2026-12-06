@@ -328,9 +328,9 @@ namespace Dateiumbenenner.Engine
                     {
                         try
                         {
-                            var rx = new Regex(@"(?<!\p{L})" + Regex.Escape(kw.Trim()) + @"\.?\s*(?:-?\s*(?:Nr\.?|Nummer|No\.?)\s*)?[:#]?\s*([\p{L}\d][\p{L}\d\-/]{2,})", RegexOptions.IgnoreCase);
+                            var rx = new Regex(@"(?<!\p{L})" + Regex.Escape(kw.Trim()) + @"\.?\s*(?:-?\s*(?:Nr\.?|Nummer|No\.?)\s*)?[:#]?\s*([\p{L}\d][\p{L}\d\-/]*)", RegexOptions.IgnoreCase);
                             foreach (Match m in rx.Matches(text))
-                                if (m.Groups[1].Value.Any(char.IsDigit)) number.Add(m.Groups[1].Value, 3, kw.Trim());
+                                if (DocumentFieldExtractor.ReadValue(text, m.Groups[1].Index) is { } value) number.Add(value, 3, kw.Trim());
                         }
                         catch { }
                     }
@@ -432,10 +432,13 @@ namespace Dateiumbenenner.Engine
         /// <paramref name="loose"/>: Schreibvarianten des Begriffs („Belegnummer“ = „Beleg-Nr.“) zulassen.</summary>
         private static IEnumerable<string> NearKeyword(NumberRule r, string text, bool loose = false)
         {
+            if (r.Kind != NumberRuleKind.Maske || string.IsNullOrEmpty(r.Mask))
+            {
+                foreach (var value in NearUnmaskedKeyword(r, text, loose)) yield return value;
+                yield break;
+            }
             string Kw(string k) => @"(?<!\p{L})(?:" + KeywordRegex(k, loose) + @")(?!\p{L})\.?\s*[:#]?";
-            string val = r.Kind == NumberRuleKind.Maske && !string.IsNullOrEmpty(r.Mask)
-                ? @"(?<![\p{L}\d])(?<v>" + MaskToRegex(r.Mask) + @")(?![\p{L}\d])"
-                : @"(?<![\p{L}\d])(?<v>[\p{L}\d][\p{L}\d\-/]{2,})";
+            string val = @"(?<![\p{L}\d])(?<v>" + MaskToRegex(r.Mask) + @")(?![\p{L}\d])";
             const string gap = @"[^\S\n]*(?:\n[^\S\n]*)?";
             var patterns = new List<string>();
             if (r.KeywordPosition is KeywordPosition.Beliebig or KeywordPosition.VorNummer)
@@ -450,6 +453,44 @@ namespace Dateiumbenenner.Engine
                     var v = m.Groups["v"].Value.Trim();
                     if (v.Any(char.IsDigit)) yield return v;
                 }
+        }
+
+        private static IEnumerable<string> NearUnmaskedKeyword(NumberRule r, string text, bool loose)
+        {
+            string Key(string keyword) => @"(?<!\p{L})(?:" + KeywordRegex(keyword, loose) + @")(?!\p{L})";
+            foreach (Match key in Regex.Matches(text, Key(r.Keyword!), RegexOptions.IgnoreCase))
+            {
+                if (r.KeywordPosition != KeywordPosition.HinterNummer)
+                {
+                    var tail = text[(key.Index + key.Length)..];
+                    var lead = Regex.Match(tail, @"^[^\S\r\n]*\.?[:#]?[^\S\r\n]*(?:\r?\n[^\S\r\n]*)?");
+                    tail = tail[lead.Length..];
+                    bool enclosed = r.KeywordPosition == KeywordPosition.Umschlossen && !string.IsNullOrWhiteSpace(r.KeywordEnd);
+                    if (enclosed)
+                    {
+                        var close = Regex.Match(tail, Key(r.KeywordEnd!), RegexOptions.IgnoreCase);
+                        if (!close.Success) continue;
+                        tail = tail[..close.Index].TrimEnd();
+                    }
+                    var value = DocumentFieldExtractor.ReadValue(tail, 0);
+                    if (value != null && (!enclosed || value.Length == tail.Length)) yield return value;
+                }
+                if (r.KeywordPosition is KeywordPosition.Beliebig or KeywordPosition.HinterNummer)
+                {
+                    var before = text[..key.Index];
+                    int lineStart = before.LastIndexOf('\n');
+                    if (lineStart > 0 && string.IsNullOrWhiteSpace(before[(lineStart + 1)..]))
+                        lineStart = before.LastIndexOf('\n', lineStart - 1);
+                    var line = before[(lineStart + 1)..].TrimEnd();
+                    foreach (Match token in Regex.Matches(line, @"(?<![\p{L}\d_.,/|+\-])[\p{L}\d]"))
+                    {
+                        var value = DocumentFieldExtractor.ReadValue(line, token.Index);
+                        if (value == null || token.Index + value.Length != line.Length) continue;
+                        yield return value;
+                        break;
+                    }
+                }
+            }
         }
 
         /// <summary>Bester Wert aus Kandidaten und Text nach Regeln (null, wenn keine Regel passt).</summary>

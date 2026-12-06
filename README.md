@@ -1,9 +1,10 @@
 # Dateiumbenenner
 
-Version 5.1.2667 – WPF-Tool (.NET 8) zum automatischen Umbenennen, Zusammenführen und Komprimieren von PDF-Dokumenten (Rechnungen, Belege).
+Version 5.1.2668 – WPF-Tool (.NET 8) zum automatischen Umbenennen, Zusammenführen und Komprimieren von PDF-Dokumenten (Rechnungen, Belege).
 
 ## Funktionen
 - Erkennung von Dokumenttyp, Rechnungs-/Belegnummer und Datum
+- Nummern hinter Bezeichnungen wie „Nummer“, „Rechnungsnummer“ und „RE Nummer“ werden auch mit internen Leerzeichen und gemischten Trennzeichen angeboten, z. B. `12 567 89 - 00  2 / 4`, `123-455,2` und `423 58 _2 /1 |4`. Die Schreibweise bleibt erhalten; Datums-/Betragswerte und nachfolgende Feldbezeichnungen begrenzen die Nummer.
 - Präfix-Umbenennung
 - PDFs zusammenführen
 - PDF-Vorschau (WebView2)

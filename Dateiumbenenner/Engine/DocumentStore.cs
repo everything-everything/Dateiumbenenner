@@ -17,7 +17,7 @@ namespace Dateiumbenenner
     {
         public const string FileName = "dokumente.db";
         /// <summary>Erhöhen, wenn sich die Erkennungslogik ändert – dann werden alle Dateien neu ausgewertet.</summary>
-        public const int ExtractorVersion = 4;
+        public const int ExtractorVersion = 5;
 
         private static readonly object Sync = new();
         private static string? _connString;
