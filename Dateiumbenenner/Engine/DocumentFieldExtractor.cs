@@ -116,7 +116,7 @@ namespace Dateiumbenenner.Engine
                 int position = start + token.Index;
                 var gap = line[cursor..position];
                 if (gap.IndexOfAny(new[] { '\r', '\n', '\t' }) >= 0) break;
-                if (cursor > start && gap.Length > 1 && !(gap.Length == 2 && segmented && t.Length <= 3 && t.All(char.IsDigit))) break;
+                if (cursor > start && gap.Length > 1 && !(gap.Length == 2 && segmented && ShortGroup(t))) break;
                 if (StopWord.IsMatch(t) || NumberDate.IsMatch(t) || NumberAmount.IsMatch(t)) break;
                 bool sep = t.Length > 0 && t.All(c => c is '-' or '/' or '|' or '_');
                 bool code = t.Any(char.IsDigit) || (t.Length <= 3 && t.All(char.IsLetter) && end > start);
@@ -128,6 +128,13 @@ namespace Dateiumbenenner.Engine
             }
             var value = line[start..end].Trim().TrimEnd('-', '/', '|', '_');
             return value.Length >= 3 && value.Any(char.IsDigit) ? value : null;
+        }
+
+        /// <summary>Kurze Zifferngruppe, auch mit Trennzeichen davor („23“, „|1“, „/2“).</summary>
+        private static bool ShortGroup(string t)
+        {
+            var digits = t.TrimStart('-', '/', '|', '_');
+            return digits.Length is >= 1 and <= 3 && t.Length - digits.Length <= 1 && digits.All(char.IsDigit);
         }
 
         public static Field ExtractNumber(string? text)
